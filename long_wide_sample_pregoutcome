@@ -1,0 +1,66 @@
+import sqlite3
+
+def get_dynamic_pivoted_query():
+    """
+    Connects to the database, determines the number of columns needed,
+    and builds a dynamic SQL query string without executing it.
+    """
+    # Step 1: Connect to the database
+    # NOTE: Replace 'your_database.db' with your actual database file path
+    conn = sqlite3.connect('geter_hdss.db')
+    cursor = conn.cursor()
+
+    try:
+        # Step 2: Find the maximum number of outcomes
+        max_outcomes_query = """
+        SELECT MAX(outcome_count)
+        FROM (
+          SELECT COUNT(*) AS outcome_count
+          FROM pregnancyoutcome
+          GROUP BY mother_uuid
+        );
+        """
+        cursor.execute(max_outcomes_query)
+        max_outcomes = cursor.fetchone()[0]
+
+        if max_outcomes is None:
+            print("No data found in the table.")
+            return
+
+        print(f"Detected a maximum of {max_outcomes} outcomes for a single mother.")
+
+        # Step 3: Dynamically build the SELECT and GROUP BY clauses
+        select_columns = "mother_uuid"
+        for i in range(1, max_outcomes + 1):
+            select_columns += f", MAX(CASE WHEN rn = {i} THEN outcomeDate END) AS outcome_date_{i}"
+            select_columns += f", MAX(CASE WHEN rn = {i} THEN childEverBorn END) AS childEverBorn_{i}"
+
+        # Step 4: Construct the full dynamic query string
+        dynamic_query = f"""
+        WITH RankedOutcomes AS (
+          SELECT
+            mother_uuid,
+            outcomeDate,
+            childEverBorn,
+            ROW_NUMBER() OVER(PARTITION BY mother_uuid ORDER BY outcomeDate) AS rn
+          FROM pregnancyoutcome
+        )
+        SELECT
+          {select_columns}
+        FROM RankedOutcomes
+        GROUP BY mother_uuid;
+        """
+
+        # Step 5: Print only the generated query string
+        print("\n--- Generated Query ---")
+        print(dynamic_query)
+
+    except sqlite3.OperationalError as e:
+        print(f"Database error: {e}")
+        print("Please ensure your table and column names are correct.")
+    finally:
+        # Close the connection
+        conn.close()
+
+if __name__ == "__main__":
+    get_dynamic_pivoted_query()
