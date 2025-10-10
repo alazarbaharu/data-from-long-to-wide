@@ -1,0 +1,75 @@
+import sqlite3
+
+def get_dynamic_pivoted_query():
+    """
+    Connects to the database, determines the number of columns needed,
+    and builds a dynamic SQL query string without executing it.
+    Automatically detects the table structure.
+    """
+    conn = sqlite3.connect('SQLite.db')
+    cursor = conn.cursor()
+
+    try:
+        table_name = "pregnancyoutcome"
+        group_col = "mother_uuid"  # The column to group by (fixed)
+
+        # Step 1: Get table columns dynamically
+        cursor.execute(f"PRAGMA table_info({table_name});")
+        columns_info = cursor.fetchall()
+        all_columns = [col[1] for col in columns_info]  # column names
+
+        # Exclude the group column
+        value_columns = [col for col in all_columns if col != group_col]
+
+        print(f"Detected columns: {value_columns}")
+
+        # Step 2: Find max number of outcomes per mother
+        max_outcomes_query = f"""
+        SELECT MAX(outcome_count)
+        FROM (
+          SELECT COUNT(*) AS outcome_count
+          FROM {table_name}
+          GROUP BY {group_col}
+        );
+        """
+        cursor.execute(max_outcomes_query)
+        max_outcomes = cursor.fetchone()[0]
+
+        if max_outcomes is None:
+            print("No data found in the table.")
+            return
+
+        print(f"Detected a maximum of {max_outcomes} outcomes for a single {group_col}.")
+
+        # Step 3: Build dynamic SELECT part
+        select_columns = group_col
+        for i in range(1, max_outcomes + 1):
+            for col in value_columns:
+                select_columns += f", MAX(CASE WHEN rn = {i} THEN {col} END) AS {col}_{i}"
+
+        # Step 4: Construct the full query
+        dynamic_query = f"""
+        WITH Ranked AS (
+            SELECT
+                {group_col},
+                {', '.join(value_columns)},
+                ROW_NUMBER() OVER(PARTITION BY {group_col} ORDER BY {value_columns[0]}) AS rn
+            FROM {table_name}
+        )
+        SELECT
+            {select_columns}
+        FROM Ranked
+        GROUP BY {group_col};
+        """
+
+        print("\n--- Generated Dynamic Query ---")
+        print(dynamic_query)
+
+    except sqlite3.OperationalError as e:
+        print(f"Database error: {e}")
+        print("Please ensure your table and column names are correct.")
+    finally:
+        conn.close()
+
+if __name__ == "__main__":
+    get_dynamic_pivoted_query()
